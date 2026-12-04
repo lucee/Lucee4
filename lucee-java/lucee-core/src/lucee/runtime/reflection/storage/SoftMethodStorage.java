@@ -19,6 +19,7 @@
 package lucee.runtime.reflection.storage;
 
 import java.lang.reflect.Method;
+import java.util.Collections;
 import java.util.Map;
 import java.util.concurrent.ConcurrentHashMap;
 
@@ -34,7 +35,10 @@ import org.apache.commons.collections.map.ReferenceMap;
  * Method Storage Class
  */
 public final class SoftMethodStorage {
-	private Map<Class,Map<Key,Array>> map=new ReferenceMap(ReferenceMap.SOFT,ReferenceMap.SOFT);
+	// ReferenceMap is not thread-safe, and even get() mutates it (it purges cleared soft references). This
+	// instance is shared by every context in the JVM (Reflector.mStorage is static), and unsynchronized
+	// concurrent puts can link a bucket into a cycle so that a later get() never returns (QX-60689).
+	private final Map<Class,Map<Key,Array>> map=Collections.synchronizedMap(new ReferenceMap(ReferenceMap.SOFT,ReferenceMap.SOFT));
 	
 	/**
 	 * returns a methods matching given criteria or null if method doesn't exist
@@ -69,7 +73,12 @@ public final class SoftMethodStorage {
 			storeMethod(methods[i],methodsMap);
 			
 		}
-		map.put(clazz,methodsMap);
+		// another thread may have stored the class while this one built its table; keep the first one
+		synchronized(map) {
+			Map<Key,Array> existing=map.get(clazz);
+			if(existing!=null) return existing;
+			map.put(clazz,methodsMap);
+		}
 		return methodsMap;
 	}
 
